@@ -7,12 +7,12 @@ Tooltip,
 ResponsiveContainer
 } from "recharts";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { trendingStocks } from "./trendingStocks";
 import { searchSymbol, stockDB } from "./symbolDatabase";
 import "./AIMarketPredictor.css";
 
-const API_BASE = "https://tradedeck-ltby.onrender.com";
+const API_BASE = import.meta.env.VITE_API_BASE || "https://tradedeck-ltby.onrender.com";
 
 export default function AIMarketPredictor(){
 
@@ -27,6 +27,36 @@ const [showSuggestions,setShowSuggestions] = useState(false);
 
 const [loading,setLoading] = useState(false);
 const [error,setError] = useState<string | null>(null);
+const [predictionHistory,setPredictionHistory] = useState<any[]>([]);
+const [settling,setSettling] = useState(false);
+const [trackingMessage,setTrackingMessage] = useState("");
+
+async function refreshPredictionHistory(){
+  try{
+    const response = await fetch(`${API_BASE}/api/predictions/history?limit=30`);
+    if(!response.ok) return;
+    const data = await response.json();
+    setPredictionHistory(Array.isArray(data.records) ? data.records : []);
+  }catch{ /* history is an optional dashboard enhancement */ }
+}
+
+async function settlePredictionOutcomes(){
+  setSettling(true);
+  setTrackingMessage("");
+  try{
+    const response = await fetch(`${API_BASE}/api/predictions/settle`,{method:"POST"});
+    const data = await response.json();
+    if(!response.ok) throw new Error(data.error || "Outcome refresh failed");
+    setTrackingMessage(`Settled ${data.settled ?? 0} horizon outcomes; ${data.pending ?? 0} still pending.`);
+    await refreshPredictionHistory();
+  }catch(err:any){
+    setTrackingMessage(err?.message || "Could not refresh outcomes.");
+  }finally{
+    setSettling(false);
+  }
+}
+
+useEffect(()=>{ refreshPredictionHistory(); },[]);
 
 
 /* SEARCH */
@@ -101,6 +131,7 @@ return;
 }
 
 setPrediction(predData);
+await refreshPredictionHistory();
 
 setHistory(prev=>[
 ...prev.slice(-29),
@@ -229,104 +260,116 @@ setShowSuggestions(false);
 
 
 {prediction && (
-
-<div className="predictor-card">
-
-<h3>AI Prediction</h3>
-
-{/* Signal */}
-<div className="predictor-row">
-<span>Signal</span>
-<b style={{
-color:
-prediction?.signal?.includes("BUY")
-? "#22c55e"
-: prediction?.signal?.includes("SELL")
-? "#ef4444"
-: "#facc15"
-}}>
-{prediction?.signal || "-"}
-</b>
-</div>
-
-{/* Trend */}
-<div className="predictor-row">
-<span>Trend</span>
-<b>{prediction?.trend || "-"}</b>
-</div>
-
-{/* Confidence */}
-<div className="predictor-row">
-<span>Confidence</span>
-<b>{prediction?.confidence ? prediction.confidence + "%" : "-"}</b>
-</div>
-
-{/* Accuracy */}
-<div className="predictor-row">
-<span>Model Accuracy</span>
-<b>{prediction?.modelAccuracy ? prediction.modelAccuracy + "%" : "-"}</b>
-</div>
-
-{/* ML Signal */}
-<div className="predictor-row">
-<span>ML Signal</span>
-<b>{prediction?.mlSignal || "-"}</b>
-</div>
-
-{/* Volatility */}
-<div className="predictor-row">
-<span>Volatility</span>
-<b>{prediction?.volatility || "-"}</b>
-</div>
-
-{/* Quality (NEW) */}
-<div className="predictor-row">
-<span>Quality</span>
-<b style={{
-color:
-prediction?.quality === "HIGH"
-? "#22c55e"
-: prediction?.quality === "MEDIUM"
-? "#facc15"
-: "#ef4444"
-}}>
-{prediction?.quality || "-"}
-</b>
-</div>
-
-{/* System */}
-<div className="predictor-row">
-<span>System</span>
-<b>{prediction?.system || "-"}</b>
-</div>
-
-{/* AI Insight */}
-<div className="predictor-section">
-<h4>🧠 AI Insight</h4>
-<ul>
-<li>Trend indicates {prediction?.trend || "unknown"} market</li>
-<li>Signal suggests {prediction?.signal || "no action"}</li>
-<li>Confidence level is {prediction?.confidence || "-"}%</li>
-<li>Trade quality: {prediction?.quality || "-"}</li>
-</ul>
-</div>
-
-{/* Warning */}
-<div className="predictor-warning">
-<h4>⚠️ Risk Factors</h4>
-<ul>
-<li>Market volatility may affect outcome</li>
-<li>External news not included</li>
-<li>Short-term predictions may vary</li>
-</ul>
-</div>
-
-</div>
-
+  <div className="predictor-card predictor-results">
+    <div className="predictor-results-heading">
+      <div>
+        <h3>TradeDeck ML Forecast</h3>
+        <p>{prediction.system} · {prediction.dataSource} · As of {String(prediction.asOf || "").slice(0, 10)}</p>
+      </div>
+      <span className="predictor-live-tag">MODEL OUTPUT</span>
+    </div>
+    <div className="predictor-meta-grid">
+      <div><span>Daily candles</span><b>{prediction.historyRows ?? "—"}</b></div>
+      <div><span>Training samples</span><b>{prediction.horizons?.[0]?.trainingSamples ?? "—"}</b></div>
+      <div><span>Validation</span><b>Chronological</b></div>
+    </div>
+    <div className="predictor-horizon-grid">
+      {(prediction.horizons || []).map((item:any) => (
+        <section className="predictor-horizon-card" key={item.horizonDays}>
+          <div className="predictor-horizon-top">
+            <h4>{item.horizonDays} trading {item.horizonDays === 1 ? "day" : "days"}</h4>
+            <strong className={item.signal === "BUY" ? "risk-low" : item.signal === "SELL" ? "risk-high" : "risk-medium"}>{item.signal}</strong>
+          </div>
+          <div className="predictor-probability-row">
+            <div><span>Probability up</span><b>{item.probabilityUp}%</b></div>
+            <div><span>Probability down</span><b>{item.probabilityDown}%</b></div>
+          </div>
+          <div className="predictor-probability-bar"><i style={{width:`${item.probabilityUp}%`}} /></div>
+          <div className="predictor-metric-grid">
+            <div><span>Expected return</span><b className={item.expectedReturnPct >= 0 ? "risk-low" : "risk-high"}>{item.expectedReturnPct > 0 ? "+" : ""}{item.expectedReturnPct}%</b></div>
+            <div><span>Indicative price</span><b>{fmt(item.forecastPrice)}</b></div>
+            <div><span>Holdout accuracy</span><b>{item.validation?.accuracy ?? "—"}%</b></div>
+            <div><span>Balanced accuracy</span><b>{item.validation?.balancedAccuracy ?? "—"}%</b></div>
+            <div><span>Precision / Recall</span><b>{item.validation?.precision ?? "—"}% / {item.validation?.recall ?? "—"}%</b></div>
+            <div><span>Walk-forward accuracy</span><b>{item.walkForwardAccuracy ?? "—"}%</b></div>
+            <div><span>F1 score</span><b>{item.validation?.f1 ?? "—"}%</b></div>
+            <div><span>Annualized volatility</span><b>{item.annualizedVolatilityPct ?? "—"}%</b></div>
+          </div>
+          <div className="predictor-v3-panel">
+            <h5>Selected ensemble</h5>
+            {(item.modelEnsemble || []).map((model:any)=>(
+              <div className="predictor-v3-row" key={model.name}>
+                <span>{model.name}</span><b>{model.weightPct}%</b>
+              </div>
+            ))}
+            <div className="predictor-v3-row"><span>Calibrated holdout Brier</span><b>{item.validation?.brierScore ?? "—"}</b></div>
+            <div className="predictor-v3-row"><span>Walk-forward Brier</span><b>{item.walkForwardBrierScore ?? "—"}</b></div>
+          </div>
+          {item.backtest && (
+            <div className="predictor-v3-panel">
+              <h5>Historical backtest</h5>
+              <div className="predictor-v3-row"><span>Strategy return</span><b className={item.backtest.strategyReturnPct >= 0 ? "risk-low" : "risk-high"}>{item.backtest.strategyReturnPct}%</b></div>
+              <div className="predictor-v3-row"><span>Buy &amp; hold</span><b>{item.backtest.buyHoldBenchmarkReturnPct}%</b></div>
+              <div className="predictor-v3-row"><span>Maximum drawdown</span><b className="risk-high">{item.backtest.maxDrawdownPct}%</b></div>
+              <div className="predictor-v3-row"><span>Win rate / exposure</span><b>{item.backtest.winRatePct ?? "—"}% / {item.backtest.exposurePct}%</b></div>
+              <div className="predictor-v3-row"><span>Trades / Sharpe</span><b>{item.backtest.trades} / {item.backtest.annualizedSharpe ?? "—"}</b></div>
+            </div>
+          )}
+          {item.calibration && <p className="predictor-validation-note">Calibration: {item.calibration.method}. Holdout Brier before/after: {item.calibration.holdoutBrierBefore ?? "—"} / {item.calibration.holdoutBrierAfter ?? "—"}.</p>}
+          <p className="predictor-validation-note">Holdout observations: {item.validationSamples}. Metrics are historical test results, not future accuracy.</p>
+        </section>
+      ))}
+    </div>
+    <div className="predictor-section predictor-model-comparison">
+      <h4>Candidate model comparison</h4>
+      <p>Development-only out-of-fold scores used for ensemble selection. Lower Brier score is better; this is not a guarantee of future performance.</p>
+      <div className="predictor-comparison-table">
+        {(prediction.horizons?.[0]?.modelComparison || []).map((model:any)=>(
+          <div className="predictor-comparison-row" key={model.name}>
+            <b>{model.name}</b><span>Brier {model.brierScore}</span><span>OOF accuracy {model.walkForwardAccuracy}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+    <div className="predictor-section">
+      <h4>How this forecast is produced</h4>
+      <p>Market-regime, trend, momentum, volatility, range and volume features feed a development-selected ensemble. Platt calibration is fitted on development out-of-fold predictions, then assessed on an untouched chronological holdout.</p>
+      <p>Backtests use non-overlapping horizon intervals, long/flat positioning, entry/exit hysteresis and transaction costs on position changes. Results are historical simulations, not expected future returns.</p>
+    </div>
+    <div className="predictor-warning">
+      <h4>Risk and limitations</h4>
+      <p>{prediction.disclaimer}</p>
+      <p>Market gaps, fees, slippage, liquidity, corporate actions and breaking news can materially change outcomes. This is not a trading instruction.</p>
+    </div>
+  </div>
 )}
 
+<div className="predictor-card predictor-tracking-card">
+  <div className="predictor-results-heading">
+    <div><h3>Prediction performance tracker</h3><p>Saved forecasts and settled outcomes from this TradeDeck backend.</p></div>
+    <button className="predictor-track-button" onClick={settlePredictionOutcomes} disabled={settling}>{settling ? "Refreshing..." : "Refresh outcomes"}</button>
+  </div>
+  {trackingMessage && <p className="predictor-validation-note">{trackingMessage}</p>}
+  {predictionHistory.length === 0 ? <p className="predictor-validation-note">No saved predictions yet. New API forecasts will appear here.</p> : (
+    <div className="predictor-history-list">
+      {predictionHistory.slice(0,12).map((record:any)=>(
+        <div className="predictor-history-item" key={record.id}>
+          <div><b>{record.symbol}</b><span>{String(record.createdAt || "").replace("T"," ").slice(0,16)}</span></div>
+          <div className="predictor-history-horizons">
+            {(record.horizons || []).map((h:any)=>(
+              <span key={h.horizonDays} className={h.outcomeStatus === "settled" ? (h.directionCorrect ? "risk-low" : "risk-high") : "risk-medium"}>
+                {h.horizonDays}D {h.signal} · {h.outcomeStatus === "settled" ? `${h.actualReturnPct}% actual` : "pending"}
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+</div>
+
 <p className="predictor-disclaimer">
-This app is for educational purposes only. Not financial advice.
+Market forecasts are probabilistic research outputs, not guaranteed returns or financial advice.
 </p>
 
 </div>

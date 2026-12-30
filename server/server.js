@@ -4,6 +4,29 @@ const express = require("express");
 const axios = require("axios");
 const cors = require("cors");
 const ti = require("technicalindicators");
+const { execFile } = require("child_process");
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
+const predictionCache = new Map();
+const predictionLogPath = path.join(__dirname, "prediction_log.json");
+
+function readPredictionLog() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(predictionLogPath, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function writePredictionLog(records) {
+  const tempPath = predictionLogPath + ".tmp";
+  fs.writeFileSync(tempPath, JSON.stringify(records.slice(-5000), null, 2));
+  fs.renameSync(tempPath, predictionLogPath);
+}
 
 const app = express();
 
@@ -96,109 +119,82 @@ res.status(500).json({error:"Quote failed"});
 }
 });
 
-/* ---------------- PREDICTION ENGINE (PRO) ---------------- */
+/* ---------------- PREDICTION HISTORY / OUTCOME TRACKING ---------------- */
 
-app.post("/api/predict", async(req,res)=>{
-
-try{
-
-const resolved = await resolveSymbol(req.body.symbol);
-
-/* FETCH DATA */
-
-const r = await axios.get(
-`https://query1.finance.yahoo.com/v8/finance/chart/${resolved}?range=6mo&interval=1d`,
-{ timeout:10000, headers:{'User-Agent':'Mozilla/5.0'} }
-);
-
-const result = r.data.chart.result[0];
-const quote = result.indicators.quote[0];
-
-/* CLEAN DATA */
-
-const closes=[], highs=[], lows=[], volumes=[];
-
-for(let i=0;i<quote.close.length;i++){
-if(quote.close[i]!=null){
-closes.push(quote.close[i]);
-highs.push(quote.high[i]);
-lows.push(quote.low[i]);
-volumes.push(quote.volume[i] || 0);
-}
-}
-
-/* INDICATORS */
-
-const rsi = ti.RSI.calculate({period:14,values:closes});
-const macd = ti.MACD.calculate({values:closes,fastPeriod:12,slowPeriod:26,signalPeriod:9});
-const sma50 = ti.SMA.calculate({period:50,values:closes});
-const sma200 = ti.SMA.calculate({period:200,values:closes});
-const atr = ti.ATR.calculate({high:highs,low:lows,close:closes,period:14});
-
-/* VALUES */
-
-const price = closes[closes.length-1];
-const latestRSI = rsi.at(-1) ?? 50;
-const latestMACD = macd.at(-1) ?? {MACD:0,signal:0};
-const ma50 = sma50.at(-1) ?? price;
-const ma200 = sma200.at(-1) ?? price;
-const latestATR = atr.at(-1) ?? 0;
-
-/* SCORE */
-
-let score=0;
-
-if(latestRSI<35) score+=15;
-if(latestRSI>70) score-=15;
-
-if(latestMACD.MACD>latestMACD.signal) score+=20;
-else score-=20;
-
-if(price>ma50) score+=20;
-else score-=20;
-
-if(price>ma200) score+=20;
-else score-=20;
-
-/* SIGNAL LOGIC */
-
-let signal="HOLD";
-
-if(score>30) signal="STRONG BUY";
-else if(score>10) signal="BUY";
-else if(score<-30) signal="STRONG SELL";
-else if(score<-10) signal="SELL";
-
-/* CONFIDENCE */
-
-let confidence = Math.min(100, Math.abs(score)*2);
-
-/* QUALITY */
-
-let quality="LOW";
-if(confidence>75) quality="HIGH";
-else if(confidence>55) quality="MEDIUM";
-
-/* RESPONSE */
-
-res.json({
-symbol:resolved,
-current:price,
-signal,
-trend: score>0?"BULLISH":score<0?"BEARISH":"SIDEWAYS",
-confidence,
-modelAccuracy: 65,
-mlSignal: signal,
-volatility: latestATR.toFixed(2),
-system:"TradeDeck AI PRO",
-quality
+app.get("/api/predictions/history", (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const records = readPredictionLog().slice(-limit).reverse();
+  res.json({ count: records.length, records });
 });
 
-}catch(err){
-console.log(err);
-res.status(500).json({error:"Prediction failed"});
-}
+app.post("/api/predictions/settle", async (req, res) => {
+  try {
+    const python = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
+    const script = path.join(__dirname, "prediction_tracker.py");
+    const { stdout } = await execFileAsync(python, [script, predictionLogPath], {
+      timeout: 180000, maxBuffer: 4 * 1024 * 1024,
+      env: { ...process.env, PYTHONUNBUFFERED: "1" }
+    });
+    const result = JSON.parse(stdout.trim());
+    if (result.error) return res.status(422).json(result);
+    res.json(result);
+  } catch (err) {
+    console.error("PREDICTION SETTLEMENT ERROR:", err.message);
+    res.status(502).json({ error: "Could not update prediction outcomes", detail: process.env.NODE_ENV === "development" ? err.message : undefined });
+  }
+});
 
+/* ---------------- MULTI-HORIZON ML PREDICTION ENGINE ---------------- */
+
+app.post("/api/predict", async (req, res) => {
+  try {
+    const requested = String(req.body?.symbol || "").trim();
+    if (!requested) return res.status(400).json({ error: "A market symbol is required" });
+    const resolved = await resolveSymbol(requested);
+    const cached = predictionCache.get(resolved);
+    if (cached && Date.now() - cached.createdAt < 15 * 60 * 1000) {
+      return res.json({ ...cached.data, cached: true });
+    }
+    const python = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
+    const script = path.join(__dirname, "ml_predictor.py");
+    const { stdout } = await execFileAsync(python, [script, resolved], {
+      timeout: 240000,
+      maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, PYTHONUNBUFFERED: "1" }
+    });
+    const data = JSON.parse(stdout.trim());
+    if (data.error) return res.status(422).json({ error: data.error });
+    data.quote = await fetchQuote(resolved);
+    const record = {
+      id: crypto.randomUUID(),
+      symbol: resolved,
+      createdAt: new Date().toISOString(),
+      asOf: data.asOf,
+      basePrice: Number(data.current),
+      system: data.system,
+      horizons: (data.horizons || []).map(item => ({
+        horizonDays: item.horizonDays,
+        signal: item.signal,
+        probabilityUp: item.probabilityUp,
+        expectedReturnPct: item.expectedReturnPct,
+        forecastPrice: item.forecastPrice,
+        outcomeStatus: "pending"
+      }))
+    };
+    const records = readPredictionLog();
+    records.push(record);
+    writePredictionLog(records);
+    data.predictionId = record.id;
+    predictionCache.set(resolved, { createdAt: Date.now(), data });
+    return res.json(data);
+  } catch (err) {
+    console.error("ML PREDICTION ERROR:", err.message);
+    const timeout = err.killed || err.code === "ETIMEDOUT";
+    return res.status(timeout ? 504 : 502).json({
+      error: timeout ? "Model training timed out. Please retry." : "ML prediction failed. Check Python ML dependencies and market data availability.",
+      detail: process.env.NODE_ENV === "development" ? err.message : undefined
+    });
+  }
 });
 
 /* ---------------- START ---------------- */

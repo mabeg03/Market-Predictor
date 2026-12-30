@@ -1,1 +1,104 @@
-[]
+[
+  {
+    "id": "44ede734-d82d-4651-b931-b3ae49eb49fb",
+    "symbol": "AAPL",
+    "createdAt": "2026-12-30T15:29:03.483Z",
+    "asOf": "2026-12-30 00:00:00",
+    "basePrice": 341.8599853515625,
+    "system": "TradeDeck ML Ensemble v3",
+    "horizons": [
+      {
+        "horizonDays": 1,
+        "signal": "HOLD",
+        "probabilityUp": 54.49,
+        "expectedReturnPct": 0.093,
+        "forecastPrice": 342.177915,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 5,
+        "signal": "BUY",
+        "probabilityUp": 56.6,
+        "expectedReturnPct": 0.437,
+        "forecastPrice": 343.353913,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 20,
+        "signal": "BUY",
+        "probabilityUp": 64.9,
+        "expectedReturnPct": 1.904,
+        "forecastPrice": 348.368999,
+        "outcomeStatus": "pending"
+      }
+    ]
+  },
+  {
+    "id": "115dfb30-93f2-439f-8f27-44724536bf9b",
+    "symbol": "SWIGGY.NS",
+    "createdAt": "2026-12-30T15:29:34.434Z",
+    "asOf": "2026-12-30 00:00:00",
+    "basePrice": 202.4600067138672,
+    "system": "TradeDeck ML Ensemble v3",
+    "horizons": [
+      {
+        "horizonDays": 1,
+        "signal": "HOLD",
+        "probabilityUp": 45.77,
+        "expectedReturnPct": -0.062,
+        "forecastPrice": 202.334482,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 5,
+        "signal": "SELL",
+        "probabilityUp": 43.98,
+        "expectedReturnPct": -0.336,
+        "forecastPrice": 201.779741,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 20,
+        "signal": "SELL",
+        "probabilityUp": 20.37,
+        "expectedReturnPct": -4.481,
+        "forecastPrice": 193.387774,
+        "outcomeStatus": "pending"
+      }
+    ]
+  },
+  {
+    "id": "c01a5d8a-7249-46ea-8b24-23fbbf8dd0c3",
+    "symbol": "TATAGOLD.NS",
+    "createdAt": "2026-12-30T15:32:10.098Z",
+    "asOf": "2026-12-30 00:00:00",
+    "basePrice": 11.920000076293945,
+    "system": "TradeDeck ML Ensemble v3",
+    "horizons": [
+      {
+        "horizonDays": 1,
+        "signal": "HOLD",
+        "probabilityUp": 46.48,
+        "expectedReturnPct": 0.01,
+        "forecastPrice": 11.921192,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 5,
+        "signal": "BUY",
+        "probabilityUp": 59.6,
+        "expectedReturnPct": 0.673,
+        "forecastPrice": 12.000222,
+        "outcomeStatus": "pending"
+      },
+      {
+        "horizonDays": 20,
+        "signal": "BUY",
+        "probabilityUp": 72,
+        "expectedReturnPct": 2.862,
+        "forecastPrice": 12.26115,
+        "outcomeStatus": "pending"
+      }
+    ]
+  }
+]
